@@ -262,7 +262,30 @@ const PROJETIL = {
   msVoo: 80,               // troca entre os quadros 0 e 1 enquanto voa
   msSumir: 60,
   margemBorda: 120,        // começa a se desfazer perto da borda da tela
-};let botaoGolpe = null; // 'soco' | 'chute' apertado neste quadro
+};
+
+// ---------- Maximus (M): junta energia nas mãos acima da cabeça e solta uma bola gigante ----------
+const MAXIMUS = {
+  arquivo: 'assets/lutador1-maximus.png',
+  larguraCelula: 364, alturaCelula: 241, cabecaX: 199,
+  escalaRelativa: 4.1,
+  // 0-11 carregando a energia nas mãos, 12-16 soltando (a energia cresce na frente dele)
+  passos: [[0, 70], [1, 70], [2, 70], [3, 90], [4, 90], [5, 90], [6, 90], [7, 90], [8, 90], [9, 100], [10, 110], [11, 260],
+           [12, 130], [13, 80], [14, 80], [15, 80], [16, 90]],
+  quadroSolta: 12,         // a tela volta ao normal quando ele começa a soltar
+  frenteX: 159,            // frente da energia em relação à cabeça, no último quadro (pixels da célula)
+  meioAltura: 112,         // meio da energia acima do pé (pixels da célula)
+  escurecer: 0.78, msEscurecer: 250, msClarear: 250,
+};
+const BOLA_MAXIMUS = {
+  arquivo: 'assets/lutador1-maximus-bola.png',
+  larguraCelula: 361, alturaCelula: 245, frenteX: 357, meioY: 122,
+  quadros: 13, msPorQuadro: 75, // voa e vai se desfazendo
+  vel: 650,
+};
+ESPECIAL.quadroSolta = ESPECIAL.quadroDisparo;
+
+let botaoGolpe = null; // 'soco' | 'chute' | 'especial' | 'maximus' apertado neste quadro
 
 const CABECA_X_PARADO = 505; // centro da cabeça na imagem do lutador parado
 
@@ -280,6 +303,7 @@ addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyS') botaoGolpe = 'soco';
   if (!e.repeat && e.code === 'KeyC') botaoGolpe = 'chute';
   if (!e.repeat && e.code === 'KeyE') botaoGolpe = 'especial';
+  if (!e.repeat && e.code === 'KeyM') botaoGolpe = 'maximus';
   teclas[e.key] = true;
 });
 addEventListener('keyup', (e) => {
@@ -301,7 +325,7 @@ function desenharTira(img, cfg, escalaBase, q, x, alturaDoChao = 0) {
 }
 
 async function iniciar() {
-  const [fundo, frenteImg, fogoImg, lutadorImg, andarImg, andarTrasImg, correrImg, saltarImg, saltarTrasImg, pularImg, socoImg, chuteImg, socoArImg, chuteArImg, especialImg, projetilImg] = await Promise.all([
+  const [fundo, frenteImg, fogoImg, lutadorImg, andarImg, andarTrasImg, correrImg, saltarImg, saltarTrasImg, pularImg, socoImg, chuteImg, socoArImg, chuteArImg, especialImg, projetilImg, maximusImg, bolaMaximusImg] = await Promise.all([
     carregar('assets/cenario-santuario-largo-semfogo.webp'),
     carregar('assets/cenario-santuario-frente.png'),
     carregar(FOGO.arquivo), // pedras do primeiro plano: ficam na frente do lutador
@@ -318,6 +342,8 @@ async function iniciar() {
     carregar(GOLPE_AR.chute.arquivo),
     carregar(ESPECIAL.arquivo),
     carregar(PROJETIL.arquivo),
+    carregar(MAXIMUS.arquivo),
+    carregar(BOLA_MAXIMUS.arquivo),
   ]);
 
   const escala = ALTURA_LUTADOR / lutadorImg.height;
@@ -366,8 +392,8 @@ async function iniciar() {
       atualizarGolpe(dt, botao);
     } else if (lutador.estado === 'especial') {
       atualizarEspecial(dt);
-    } else if (botao === 'especial') {
-      if (!projetil) { lutador.estado = 'especial'; lutador.especial = { i: 0, t: 0, disparou: false }; lutador.passo = 0; correndo = false; }
+    } else if (botao === 'especial' || botao === 'maximus') {
+      if (!projetil) { iniciarEspecial(botao); correndo = false; }
     } else if (botao) {
       iniciarGolpe(botao === 'soco' ? 'soco1' : 'chute1');
     } else {
@@ -407,9 +433,9 @@ async function iniciar() {
     atualizarProjetil(dt);
 
     // tela escurece enquanto a energia carrega no punho e clareia quando ele dispara
-    const carregando = lutador.estado === 'especial' && !lutador.especial.disparou;
-    if (carregando) escuridao = Math.min(ESPECIAL.escurecer, escuridao + ESPECIAL.escurecer * dt / ESPECIAL.msEscurecer);
-    else escuridao = Math.max(0, escuridao - ESPECIAL.escurecer * dt / ESPECIAL.msClarear);
+    const esp = lutador.estado === 'especial' ? lutador.especial.cfg : null;
+    if (esp && lutador.passo < esp.quadroSolta) escuridao = Math.min(esp.escurecer, escuridao + esp.escurecer * dt / esp.msEscurecer);
+    else escuridao = Math.max(0, escuridao - ESPECIAL.escurecer * dt / (esp || ESPECIAL).msClarear);
 
     desenhar();
     requestAnimationFrame(loop);
@@ -418,7 +444,7 @@ async function iniciar() {
   function atualizarSalto(dt, botao) {
     const s = lutador.salto, C = s.cfg;
     s.t += dt;
-    if (botao === 'especial') botao = null; // especial só no chão
+    if (botao === 'especial' || botao === 'maximus') botao = null; // especiais só no chão
     // golpe no ar: S ou C enquanto está no ar (só um por pulo)
     if (botao && s.fase === 'agachar') s.filaAr = botao; // apertou antes de sair do chão: guarda
     if (!botao && s.fase === 'ar' && s.filaAr) { botao = s.filaAr; s.filaAr = null; }
@@ -458,16 +484,28 @@ async function iniciar() {
     }
   }
 
+  function iniciarEspecial(tipo) {
+    lutador.golpe = null;
+    lutador.estado = 'especial';
+    lutador.especial = { tipo, cfg: tipo === 'maximus' ? MAXIMUS : ESPECIAL, i: 0, t: 0, disparou: false };
+    lutador.passo = 0;
+  }
+
   function atualizarEspecial(dt) {
-    const s = lutador.especial, P = ESPECIAL.passos;
+    const s = lutador.especial, P = s.cfg.passos;
     s.t += dt;
     while (s.i < P.length && s.t >= P[s.i][1]) { s.t -= P[s.i][1]; s.i++; }
     if (s.i >= P.length) {
+      if (s.tipo === 'maximus') {
+        // a energia se solta das mãos e segue voando
+        const e = escala * MAXIMUS.escalaRelativa;
+        projetil = { tipo: 'maximus', x: lutador.x + MAXIMUS.frenteX * e, y: CHAO_Y - MAXIMUS.meioAltura * e, t: 0, quadro: 0 };
+      }
       lutador.especial = null; lutador.estado = 'parado'; lutador.passo = 0; lutador.tempo = 0;
       return;
     }
     lutador.passo = P[s.i][0];
-    if (!s.disparou && lutador.passo === ESPECIAL.quadroDisparo) {
+    if (s.tipo === 'especial' && !s.disparou && lutador.passo === ESPECIAL.quadroDisparo) {
       s.disparou = true;
       const e = escala * ESPECIAL.escalaRelativa;
       projetil = {
@@ -482,6 +520,12 @@ async function iniciar() {
     if (!projetil) return;
     const p = projetil;
     p.t += dt;
+    if (p.tipo === 'maximus') {
+      p.x += BOLA_MAXIMUS.vel * dt / 1000;
+      p.quadro = Math.floor(p.t / BOLA_MAXIMUS.msPorQuadro);
+      if (p.quadro >= BOLA_MAXIMUS.quadros) projetil = null;
+      return;
+    }
     p.x += PROJETIL.vel * (p.sumindo ? 0.5 : 1) * dt / 1000;
     if (!p.sumindo) {
       p.quadro = Math.floor(p.t / PROJETIL.msVoo) % 2;
@@ -495,6 +539,12 @@ async function iniciar() {
 
   function desenharProjetil() {
     if (!projetil) return;
+    if (projetil.tipo === 'maximus') {
+      const B = BOLA_MAXIMUS, e = escala * MAXIMUS.escalaRelativa;
+      ctx.drawImage(bolaMaximusImg, projetil.quadro * B.larguraCelula, 0, B.larguraCelula, B.alturaCelula,
+        Math.round(projetil.x - B.frenteX * e), Math.round(projetil.y - B.meioY * e), B.larguraCelula * e, B.alturaCelula * e);
+      return;
+    }
     const e = escala * ESPECIAL.escalaRelativa, P = PROJETIL;
     ctx.drawImage(projetilImg, projetil.quadro * P.larguraCelula, 0, P.larguraCelula, P.alturaCelula,
       Math.round(projetil.x - P.centroX * e), Math.round(projetil.y - P.centroY * e), P.larguraCelula * e, P.alturaCelula * e);
@@ -518,10 +568,11 @@ async function iniciar() {
     }
     // emenda: depois da janela, se houve aperto, vai para o próximo golpe
     if (g.fila && g.i >= G.janela) {
-      if (g.fila === 'especial') {
+      if (g.fila === 'especial' || g.fila === 'maximus') {
         // cancela o golpe no especial (se não houver projétil na tela)
+        const tipo = g.fila;
         g.fila = null;
-        if (!projetil) { lutador.golpe = null; lutador.estado = 'especial'; lutador.especial = { i: 0, t: 0, disparou: false }; lutador.passo = 0; return; }
+        if (!projetil) { iniciarEspecial(tipo); return; }
       }
     }
     if (g.fila && g.i >= G.janela) {
@@ -596,7 +647,8 @@ async function iniciar() {
       else desenharTira(s.img, C, escala, lutador.passo, lutador.x, alt);
     } else if (lutador.estado === 'especial') {
       desenharSombra(lutador.x + 10, 230 * escala * 2.05 * 0.9);
-      desenharTira(especialImg, ESPECIAL, escala, lutador.passo, lutador.x);
+      const maximus = lutador.especial.tipo === 'maximus';
+      desenharTira(maximus ? maximusImg : especialImg, lutador.especial.cfg, escala, lutador.passo, lutador.x);
     } else if (lutador.estado === 'golpe') {
       const ehSoco = GOLPES[lutador.golpe.nome].tira === 'soco';
       const cfg = ehSoco ? SOCO : CHUTE;
